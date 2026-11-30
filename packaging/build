@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+
+case "${1-}" in
+    debian|arch) format=$1 ;;
+    *) echo "Usage: packaging/build {debian|arch} [vX.Y.Z]" >&2; exit 2 ;;
+esac
+shift
+case $# in
+    0) tag=$(git describe --tags --exact-match --match 'v[0-9]*') ;;
+    1) tag=$1 ;;
+    *) echo "Pass a single release tag." >&2; exit 2 ;;
+esac
+
+cd "$(git rev-parse --show-toplevel)"
+build_dir="$PWD/build/$format"
+mkdir -p "$build_dir"
+work=$(mktemp -d "$build_dir/.build.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+packaging/prepare "$format" "$tag" "$work/package"
+output="$build_dir/$tag"
+
+case "$format" in
+    debian)
+        cd "$work/package/NetworkManager-openfortivpn-${tag#v}"
+        sudo apt-get build-dep .
+        dpkg-buildpackage -b -us -uc
+        set -- "$work/package/"*.deb
+        ;;
+    arch)
+        cd "$work/package"
+        BUILDDIR="$PWD" PKGDEST="$PWD" makepkg -s
+        set -- "$work/package/"*.pkg.tar.*
+        ;;
+esac
+
+mkdir -p "$output"
+mv -- "$@" "$output/"
+printf 'Packages written to %s\n' "$output"

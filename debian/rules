@@ -1,0 +1,10 @@
+#!/usr/bin/make -f
+
+%:
+	dh $@ --buildsystem=meson
+
+override_dh_auto_configure:
+	dh_auto_configure -- --sysconfdir=/etc --libexecdir=libexec -Dgtk4=enabled
+
+override_dh_auto_test:
+	dbus-run-session -- xvfb-run -a dh_auto_test

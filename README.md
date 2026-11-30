@@ -42,6 +42,20 @@ The install places the following files on disk:
 /usr/lib/<triplet>/NetworkManager/libnm-openfortivpn-properties.so    GTK4 properties editor
 ```
 
+## Build release packages
+
+Run the task on the target distribution. On Arch Linux, install
+`base-devel` and run as a regular user.
+
+```sh
+mise run package:debian
+mise run package:arch
+```
+
+Both tasks use the release tag on the current commit. To build another
+tag, pass it as an argument, for example `mise run package:arch v0.4.0`.
+Packages are written to `build/debian/<tag>/` or `build/arch/<tag>/`.
+
 ## Using nmcli
 
 Everything the connection editor does can also be done from a terminal.
