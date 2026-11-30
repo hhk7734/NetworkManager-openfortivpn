@@ -42,6 +42,39 @@ The install places the following files on disk:
 /usr/lib/<triplet>/NetworkManager/libnm-openfortivpn-properties.so    GTK4 properties editor
 ```
 
+## Build release packages
+
+Run `packaging/prepare` from a Git checkout with Python 3 installed.
+Pass an existing release tag in `vX.Y.Z` format and a new output directory.
+The command takes the source from that tag and the packaging files from
+the current checkout. For example, tag `v0.4.0` gives package version
+`0.4.0-1` on both distributions.
+
+On Debian, set `DEBEMAIL` to the public maintainer address to include in
+the package. Run these commands from the repository root on a release tag.
+
+```sh
+tag=$(git describe --tags --exact-match --match 'v[0-9]*')
+packaging/prepare debian "$tag" "build/debian/$tag"
+cd "build/debian/$tag/NetworkManager-openfortivpn-${tag#v}"
+sudo apt-get build-dep .
+dpkg-buildpackage -b -us -uc
+```
+
+The `.deb` is in the parent directory. On Arch Linux, install
+`base-devel` and run these commands from the repository root as a regular user.
+
+```sh
+tag=$(git describe --tags --exact-match --match 'v[0-9]*')
+packaging/prepare arch "$tag" "build/arch/$tag"
+cd "build/arch/$tag"
+makepkg -s
+```
+
+The Arch build directory contains the generated `PKGBUILD` and the source
+archive it checks with SHA-256. By default, `makepkg` writes the
+`.pkg.tar.zst` to the same directory.
+
 ## Using nmcli
 
 Everything the connection editor does can also be done from a terminal.

@@ -1,0 +1,5 @@
+network-manager-openfortivpn (@VERSION@-1) unstable; urgency=medium
+
+  * Package upstream release v@VERSION@.
+
+ -- NetworkManager-openfortivpn maintainers <@DEBEMAIL@>  @DATE@

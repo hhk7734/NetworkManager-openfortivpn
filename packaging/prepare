@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Prepare a Debian or Arch package build from a release tag."""
+
+import argparse
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from email.utils import formatdate
+from pathlib import Path
+
+
+repo = Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("format", choices=("debian", "arch"))
+parser.add_argument("tag", help="release tag, such as v0.4.0")
+parser.add_argument("output", type=Path, help="new build directory")
+args = parser.parse_args()
+
+if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
+    parser.error("expected a release tag in vX.Y.Z format")
+if args.output.exists():
+    parser.error(f"{args.output} already exists; choose a new directory")
+if args.format == "debian":
+    email = os.environ.get("DEBEMAIL", "")
+    if not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", email):
+        parser.error("set DEBEMAIL to the public email address for this package")
+
+git = ["git", "-C", str(repo)]
+ref = f"refs/tags/{args.tag}^{{commit}}"
+tag = subprocess.run([*git, "rev-parse", "--verify", "--quiet", ref],
+                     capture_output=True, text=True)
+if tag.returncode:
+    parser.error(f"release tag {args.tag} does not name a local commit")
+commit = tag.stdout.strip()
+version = args.tag[1:]
+source_dir = f"NetworkManager-openfortivpn-{version}"
+
+args.output.parent.mkdir(parents=True, exist_ok=True)
+with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+    stage = Path(tmp) / "package"
+    stage.mkdir()
+    archive = stage / f"{source_dir}.tar.gz"
+    subprocess.run([
+        *git, "archive", "--format=tar.gz", f"--prefix={source_dir}/",
+        "-o", archive.resolve(), commit, "--", ".", ":(exclude)debian", ":(exclude)packaging",
+    ], check=True)
+
+    if args.format == "arch":
+        recipe = (repo / "packaging/arch/PKGBUILD.in").read_text()
+        checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (stage / "PKGBUILD").write_text(
+            recipe.replace("@VERSION@", version).replace("@SHA256@", checksum)
+        )
+    else:
+        subprocess.run(["tar", "-xzf", archive, "-C", stage], check=True)
+        archive.rename(stage / f"network-manager-openfortivpn_{version}.orig.tar.gz")
+        debian = stage / source_dir / "debian"
+        shutil.copytree(repo / "debian", debian)
+        timestamp = subprocess.check_output([*git, "show", "-s", "--format=%ct", commit])
+        for template in debian.glob("*.in"):
+            content = template.read_text().replace("@VERSION@", version)
+            content = content.replace("@DATE@", formatdate(int(timestamp)))
+            template.with_suffix("").write_text(content.replace("@DEBEMAIL@", email))
+            template.unlink()
+
+    stage.rename(args.output)
