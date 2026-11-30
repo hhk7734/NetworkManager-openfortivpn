@@ -10,10 +10,10 @@ IPv4 only.
 ## Layout
 
 ```
-src/                  D-Bus VPN service daemon (NMVpnServicePlugin subclass)
-auth-dialog/          GTK4 password prompt invoked by nm-applet / GNOME
-properties/           GTK4 connection-editor plugin (gateway, username, ...)
-shared/               Constants and helpers used by all components
+src/service/          D-Bus VPN service daemon (NMVpnServicePlugin subclass)
+src/auth-dialog/      GTK4 password prompt invoked by nm-applet / GNOME
+src/properties/       GTK4 connection-editor plugin (gateway, username, ...)
+src/shared/           Constants and helpers used by all components
 nm-openfortivpn-service.name.in   NM service descriptor template
 ```
 

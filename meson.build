@@ -72,12 +72,12 @@ configure_file(
   configuration: cfg,
 )
 
-inc = include_directories('.', 'shared')
+inc = include_directories('.', 'src/shared')
 
-subdir('src')
-subdir('auth-dialog')
+subdir('src/service')
+subdir('src/auth-dialog')
 if gtk4_dep.found() and libadwaita_dep.found() and libsecret_dep.found()
-  subdir('properties')
+  subdir('src/properties')
 endif
 
 summary({
