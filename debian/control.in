@@ -3,6 +3,7 @@ Section: net
 Priority: optional
 Maintainer: NetworkManager-openfortivpn maintainers <@DEBEMAIL@>
 Build-Depends: debhelper-compat (= 13),
+               dbus-daemon,
                meson (>= 0.62),
                pkg-config,
                libnm-dev (>= 1.40),
@@ -10,7 +11,9 @@ Build-Depends: debhelper-compat (= 13),
                libgtk-4-dev (>= 4.6),
                libadwaita-1-dev (>= 1.2),
                libsecret-1-dev (>= 0.18),
-               openfortivpn
+               openfortivpn,
+               xauth,
+               xvfb
 Rules-Requires-Root: no
 
 Package: network-manager-openfortivpn

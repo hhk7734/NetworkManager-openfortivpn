@@ -6,6 +6,7 @@ arch=('x86_64')
 license=('GPL-2.0-or-later')
 depends=('networkmanager' 'openfortivpn' 'glib2' 'glibc' 'gtk4' 'libadwaita' 'libnm' 'libsecret')
 makedepends=('meson' 'glib2-devel')
+checkdepends=('dbus' 'xorg-server-xvfb' 'xorg-xauth')
 backup=('etc/NetworkManager/VPN/nm-openfortivpn-service.name')
 source=("NetworkManager-openfortivpn-${pkgver}.tar.gz")
 sha256sums=('@SHA256@')
@@ -16,7 +17,7 @@ build() {
 }
 
 check() {
-  meson test -C build --print-errorlogs
+  dbus-run-session -- xvfb-run -a meson test -C build --print-errorlogs
 }
 
 package() {
