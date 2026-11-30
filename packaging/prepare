@@ -24,7 +24,7 @@ if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
 if args.output.exists():
     parser.error(f"{args.output} already exists; choose a new directory")
 if args.format == "debian":
-    email = os.environ.get("DEBEMAIL", "")
+    email = os.environ.get("DEBEMAIL", "hhk7734@gmail.com")
     if not re.fullmatch(r"[^\s<>@]+@[^\s<>@]+", email):
         parser.error("set DEBEMAIL to the public email address for this package")
 

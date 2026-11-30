@@ -44,9 +44,8 @@ The install places the following files on disk:
 
 ## Build release packages
 
-Run the task on the target distribution. On Debian, set `DEBEMAIL` to the
-public maintainer address. On Arch Linux, install `base-devel` and run as
-a regular user.
+Run the task on the target distribution. On Arch Linux, install
+`base-devel` and run as a regular user.
 
 ```sh
 mise run package:debian
