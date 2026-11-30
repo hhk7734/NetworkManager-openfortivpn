@@ -44,36 +44,18 @@ The install places the following files on disk:
 
 ## Build release packages
 
-Run `packaging/prepare` from a Git checkout with Python 3 installed.
-Pass an existing release tag in `vX.Y.Z` format and a new output directory.
-The command takes the source from that tag and the packaging files from
-the current checkout. For example, tag `v0.4.0` gives package version
-`0.4.0-1` on both distributions.
-
-On Debian, set `DEBEMAIL` to the public maintainer address to include in
-the package. Run these commands from the repository root on a release tag.
+Run the task on the target distribution. On Debian, set `DEBEMAIL` to the
+public maintainer address. On Arch Linux, install `base-devel` and run as
+a regular user.
 
 ```sh
-tag=$(git describe --tags --exact-match --match 'v[0-9]*')
-packaging/prepare debian "$tag" "build/debian/$tag"
-cd "build/debian/$tag/NetworkManager-openfortivpn-${tag#v}"
-sudo apt-get build-dep .
-dpkg-buildpackage -b -us -uc
+mise run package:debian
+mise run package:arch
 ```
 
-The `.deb` is in the parent directory. On Arch Linux, install
-`base-devel` and run these commands from the repository root as a regular user.
-
-```sh
-tag=$(git describe --tags --exact-match --match 'v[0-9]*')
-packaging/prepare arch "$tag" "build/arch/$tag"
-cd "build/arch/$tag"
-makepkg -s
-```
-
-The Arch build directory contains the generated `PKGBUILD` and the source
-archive it checks with SHA-256. By default, `makepkg` writes the
-`.pkg.tar.zst` to the same directory.
+Both tasks use the release tag on the current commit. To build another
+tag, pass it as an argument, for example `mise run package:arch v0.4.0`.
+Packages are written to `build/debian/<tag>/` or `build/arch/<tag>/`.
 
 ## Using nmcli
 

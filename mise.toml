@@ -35,6 +35,14 @@ description = "Build the project"
 depends = ["setup"]
 run = 'meson compile -C "$BUILDDIR"'
 
+[tasks."package:debian"]
+description = "Build a Debian package from a release tag"
+run = "packaging/build debian"
+
+[tasks."package:arch"]
+description = "Build an Arch Linux package from a release tag"
+run = "packaging/build arch"
+
 [tasks.test]
 description = "Run the test suite"
 depends = ["build"]
