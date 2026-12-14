@@ -12,4 +12,4 @@ gboolean nm_openfortivpn_apply_password_choice(NMSettingVpn *s_vpn,
 
 G_END_DECLS
 
-#endif /* NM_OPENFORTIVPN_PASSWORD_CHOICE_H */
+#endif

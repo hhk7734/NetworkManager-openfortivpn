@@ -1,10 +1,6 @@
 #!/bin/sh
 set -eu
 
-# The auth dialog never writes the keyring itself. The secret agent owns it:
-# its save deletes every item for the connection before writing, so a second
-# writer's item is lost (see README "Passwords").
-
 readelf_bin=$1
 auth_dialog=$2
 

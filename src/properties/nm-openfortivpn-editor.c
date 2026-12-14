@@ -1,7 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- *
- * GTK4 form embedded in nm-connection-editor when editing a FortiVPN
- * connection. Widgets are loaded from nm-openfortivpn-dialog.ui via GResource. */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "config.h"
 
@@ -16,7 +13,7 @@ static void editor_iface_init(NMVpnEditorInterface *iface);
 struct _NMOpenfortivpnEditor {
     GObject parent;
 
-    GtkWidget   *widget;          /* the top-level GtkBox shown in the editor */
+    GtkWidget   *widget;
     GtkBuilder  *builder;
 
     GtkEditable *gateway_entry;
@@ -25,16 +22,14 @@ struct _NMOpenfortivpnEditor {
     GtkSwitch   *save_password_switch;
     GtkEditable *trusted_cert_entry;
     GtkSwitch   *insecure_switch;
-    GtkSwitch   *reconnect_switch;  /* vpn.persistent */
-    GtkSpinButton *timeout_spin;    /* vpn.timeout in seconds; 0 = default */
+    GtkSwitch   *reconnect_switch;
+    GtkSpinButton *timeout_spin;
 
-    char        *password;        /* secret loaded with the connection, if any */
+    char        *password;
 };
 
 G_DEFINE_TYPE_WITH_CODE(NMOpenfortivpnEditor, nm_openfortivpn_editor, G_TYPE_OBJECT,
                         G_IMPLEMENT_INTERFACE(NM_TYPE_VPN_EDITOR, editor_iface_init))
-
-/* --- helpers ------------------------------------------------------------ */
 
 static const char *
 entry_text(GtkEditable *e)
@@ -92,8 +87,6 @@ on_notify_changed(G_GNUC_UNUSED GObject *obj,
     g_signal_emit_by_name(G_OBJECT(user_data), "changed");
 }
 
-/* --- iface impl --------------------------------------------------------- */
-
 static GObject *
 get_widget(NMVpnEditor *iface)
 {
@@ -107,8 +100,6 @@ update_connection(NMVpnEditor *iface, NMConnection *connection, G_GNUC_UNUSED GE
     NMOpenfortivpnEditor *self = NM_OPENFORTIVPN_EDITOR(iface);
 
     g_autoptr(NMSettingVpn) s_vpn = NM_SETTING_VPN(nm_setting_vpn_new());
-    /* A new setting replaces the old one whole, so its own properties are
-     * written here too, or a save would reset them. */
     g_object_set(s_vpn,
                  NM_SETTING_VPN_SERVICE_TYPE, NM_DBUS_SERVICE_OPENFORTIVPN,
                  NM_SETTING_VPN_PERSISTENT,   gtk_switch_get_active(self->reconnect_switch),
@@ -135,9 +126,6 @@ update_connection(NMVpnEditor *iface, NMConnection *connection, G_GNUC_UNUSED GE
                                     : NM_SETTING_SECRET_FLAG_NOT_SAVED,
                                 NULL);
 
-    /* Hand back the saved password. On a secret-less update NetworkManager
-     * asks the GNOME agent to save no password, and the agent deletes the
-     * keyring item before writing. */
     if (save_password && self->password && *self->password)
         nm_setting_vpn_add_secret(s_vpn, NM_OPENFORTIVPN_KEY_PASSWORD, self->password);
 
@@ -151,8 +139,6 @@ editor_iface_init(NMVpnEditorInterface *iface)
     iface->get_widget        = get_widget;
     iface->update_connection = update_connection;
 }
-
-/* --- construction ------------------------------------------------------- */
 
 NMVpnEditor *
 nm_openfortivpn_editor_new(NMConnection *connection, GError **error)

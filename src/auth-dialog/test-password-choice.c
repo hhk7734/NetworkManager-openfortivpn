@@ -25,8 +25,6 @@ password_flags(NMSettingVpn *s_vpn)
     return flags;
 }
 
-/* A secret-less update makes the GNOME agent delete the saved password, so
- * choosing to save must always hand the password to NetworkManager. */
 static void
 test_save_from_ask_every_time(void)
 {
@@ -37,8 +35,6 @@ test_save_from_ask_every_time(void)
     g_assert_cmpstr(nm_setting_vpn_get_secret(s_vpn, NM_OPENFORTIVPN_KEY_PASSWORD), ==, "typed");
 }
 
-/* Also update when already saved: nmcli's agent doesn't store the password,
- * so this is what saves it when connecting with `nmcli --ask`. */
 static void
 test_save_when_already_saved(void)
 {

@@ -12,4 +12,4 @@ nm_openfortivpn_str_is_yes(const char *s)
                  g_strcmp0(s, "1") == 0);
 }
 
-#endif /* NM_OPENFORTIVPN_UTILS_H */
+#endif

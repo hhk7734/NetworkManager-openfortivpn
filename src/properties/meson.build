@@ -10,7 +10,7 @@ properties_resources = gnome.compile_resources(
 )
 
 libnm_plugin = shared_module(
-  'nm-vpn-plugin-openfortivpn',          # final filename: libnm-vpn-plugin-openfortivpn.so
+  'nm-vpn-plugin-openfortivpn',
   ['nm-openfortivpn-editor-plugin.c'],
   include_directories: inc,
   dependencies:        [libnm_dep],
@@ -20,7 +20,7 @@ libnm_plugin = shared_module(
 )
 
 properties_plugin = shared_module(
-  'nm-openfortivpn-properties',          # final filename: libnm-openfortivpn-properties.so
+  'nm-openfortivpn-properties',
   ['nm-openfortivpn-properties-plugin.c',
    'nm-openfortivpn-editor.c',
    properties_resources],

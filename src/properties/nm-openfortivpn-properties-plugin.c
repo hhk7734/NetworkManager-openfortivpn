@@ -1,7 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- *
- * GTK properties editor module. This is loaded only when the connection editor
- * needs the actual FortiVPN options widget. */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "config.h"
 
