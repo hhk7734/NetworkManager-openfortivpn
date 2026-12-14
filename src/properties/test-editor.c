@@ -8,10 +8,12 @@
 #include "nm-openfortivpn-editor.h"
 #include "nm-openfortivpn-service-defines.h"
 
+static gboolean gtk_available;
+
 static gboolean
 ensure_gtk(void)
 {
-    if (!gtk_init_check()) {
+    if (!gtk_available) {
         g_test_skip("GTK display is unavailable");
         return FALSE;
     }
@@ -336,6 +338,7 @@ int
 main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    gtk_available = gtk_init_check();
 
     g_test_add_func("/openfortivpn/editor/constructs-without-critical-warnings",
                     test_editor_constructs_without_critical_warnings);
