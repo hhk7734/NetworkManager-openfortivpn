@@ -37,7 +37,6 @@ else
   openfortivpn_path = '/usr/sbin/openfortivpn'
 endif
 
-# .name template uses @VAR@ literal substitution — values must NOT be quoted.
 name_conf = configuration_data()
 name_conf.set('LIBEXECDIR', prefix / libexecdir)
 
@@ -51,15 +50,12 @@ configure_file(
   install_tag:   'runtime',
 )
 
-# D-Bus policy: lets the service daemon (root) own the bus name family
-# org.freedesktop.NetworkManager.openfortivpn[.Connection_N].
 install_data(
   'nm-openfortivpn-service.conf',
   install_dir:  dbus_system_dir,
   install_mode: 'rw-r--r--',
 )
 
-# config.h generates `#define KEY value` lines, so string values need quoting.
 cfg = configuration_data()
 cfg.set_quoted('VERSION',                meson.project_version())
 cfg.set_quoted('LIBEXECDIR',             prefix / libexecdir)

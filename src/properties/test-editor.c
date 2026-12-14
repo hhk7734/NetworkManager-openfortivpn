@@ -192,8 +192,6 @@ test_agent_owned_password_stays_agent_owned(void)
     g_assert_null(nm_setting_vpn_get_secret(s_vpn, NM_OPENFORTIVPN_KEY_PASSWORD));
 }
 
-/* A secret-less update makes the GNOME agent delete the keyring item, so the
- * editor must hand back the password it was given. */
 static void
 test_agent_owned_password_is_carried_through(void)
 {
@@ -267,7 +265,6 @@ test_not_saved_password_stays_not_saved(void)
     g_assert_null(nm_setting_vpn_get_secret(s_vpn, NM_OPENFORTIVPN_KEY_PASSWORD));
 }
 
-/* The editor replaces the VPN setting whole, so a save must keep these. */
 static void
 test_reconnect_settings_are_kept(void)
 {

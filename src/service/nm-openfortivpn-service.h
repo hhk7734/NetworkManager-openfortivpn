@@ -17,4 +17,4 @@ gboolean nm_openfortivpn_plugin_awaits_retry(NMOpenfortivpnPlugin *self);
 
 G_END_DECLS
 
-#endif /* NM_OPENFORTIVPN_SERVICE_H */
+#endif

@@ -1,8 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- *
- * Lightweight libnm plugin entry point. NetworkManager clients may load this
- * during VPN plugin discovery, so it must not link GTK or construct UI.
- */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "config.h"
 
@@ -77,8 +73,6 @@ load_properties_plugin(NMOpenfortivpnEditorPlugin *self,
     return self->properties_plugin;
 }
 
-/* --- iface impl --------------------------------------------------------- */
-
 static NMVpnEditor *
 get_editor(NMVpnEditorPlugin *iface, NMConnection *connection, GError **error)
 {
@@ -94,7 +88,6 @@ get_editor(NMVpnEditorPlugin *iface, NMConnection *connection, GError **error)
 static NMVpnEditorPluginCapability
 get_capabilities(G_GNUC_UNUSED NMVpnEditorPlugin *iface)
 {
-    /* No import/export of .conf files in v1. */
     return NM_VPN_EDITOR_PLUGIN_CAPABILITY_NONE;
 }
 
@@ -104,8 +97,6 @@ editor_plugin_iface_init(NMVpnEditorPluginInterface *iface)
     iface->get_editor       = get_editor;
     iface->get_capabilities = get_capabilities;
 }
-
-/* --- GObject plumbing --------------------------------------------------- */
 
 static void
 get_property(GObject *object, guint prop_id, GValue *value, GParamSpec *pspec)
@@ -142,8 +133,6 @@ nm_openfortivpn_editor_plugin_class_init(NMOpenfortivpnEditorPluginClass *klass)
     g_object_class_override_property(gobject_class, PROP_DESC,    NM_VPN_EDITOR_PLUGIN_DESCRIPTION);
     g_object_class_override_property(gobject_class, PROP_SERVICE, NM_VPN_EDITOR_PLUGIN_SERVICE);
 }
-
-/* --- factory (exported entry point) ------------------------------------- */
 
 G_MODULE_EXPORT NMVpnEditorPlugin *
 nm_vpn_editor_plugin_factory(G_GNUC_UNUSED GError **error)

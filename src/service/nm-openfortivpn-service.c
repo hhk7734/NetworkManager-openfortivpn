@@ -1,23 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- *
- * nm-openfortivpn-service -- NetworkManager VPN service that drives openfortivpn.
- *
- * What it does:
- *   - subclass NMVpnServicePlugin to claim the D-Bus name
- *   - on Connect, start openfortivpn with options from the NMSettingVpn data
- *   - when the tunnel is up (read from openfortivpn's output), send
- *     NetworkManager a basic IP4Config
- *   - until the tunnel first comes up, restart openfortivpn after a failed
- *     attempt, until RETRY_ATTEMPTS_MAX attempts in a row have failed
- *   - on losing an established tunnel, fail the activation so NetworkManager
- *     takes the VPN down cleanly and, with vpn.persistent, activates it again
- *   - on disconnect, login rejection or a lost tunnel, transition to STOPPED;
- *     the process stays until openfortivpn has exited, killing it if SIGINT
- *     isn't enough, and after a lost tunnel until it has gone idle
- *
- * There is no pppd plugin yet, so the IP4Config is built from openfortivpn's
- * output and may miss details. A pppd plugin should replace this later.
- */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "config.h"
 
@@ -45,69 +26,47 @@
 #include "nm-openfortivpn-service-defines.h"
 #include "utils.h"
 
-/* How long openfortivpn gets to log out and exit after SIGINT before SIGKILL.
- * Killing it closes pppd's pty, so pppd still hangs up and removes the link. */
 #define CHILD_KILL_TIMEOUT_SEC 5
 
-/* Wait before restarting openfortivpn after an attempt that didn't bring the
- * tunnel up, doubled after each attempt up to RETRY_DELAY_MAX_SEC.
- * NetworkManager ends the activation after vpn.timeout (60 s by default),
- * which usually comes first. */
 #ifndef RETRY_DELAY_MIN_SEC
 #define RETRY_DELAY_MIN_SEC 5
 #endif
 #define RETRY_DELAY_MAX_SEC 60
 
-/* Give up once this many retries in a row have failed, about 7 minutes with
- * the delays above, for a vpn.timeout longer than that. */
 #ifndef RETRY_ATTEMPTS_MAX
 #define RETRY_ATTEMPTS_MAX 10
 #endif
 
-/* A lost tunnel isn't restarted here: openfortivpn brings it back on a new
- * pppN with a new ifindex, and NetworkManager 1.54 keeps the VPN's DNS under
- * the old ifindex until NetworkManager restarts. The uplink's DNS stays off
- * all that time, even after the VPN is down. Failing the activation lets
- * NetworkManager clean up while the ifindex is still the one it knows. */
-
-/* --- plugin object ------------------------------------------------------- */
-
 struct _NMOpenfortivpnPlugin {
     NMVpnServicePlugin parent;
 
-    GSubprocess  *child;            /* openfortivpn subprocess, until it exits */
-    GCancellable *cancellable;      /* aborts stdout reader on dispose */
-    GDataInputStream *child_stdout; /* line-buffered reader for child stderr+stdout */
-    gboolean      stopping;         /* disconnect requested; child told to exit */
-    guint         kill_timeout_id;  /* SIGKILL fallback while stopping */
-    gboolean      failing;          /* report `failure` when the disconnect runs */
+    GSubprocess  *child;
+    GCancellable *cancellable;
+    GDataInputStream *child_stdout;
+    gboolean      stopping;
+    guint         kill_timeout_id;
+    gboolean      failing;
     NMVpnPluginFailure failure;
-    gboolean      awaiting_retry;   /* tunnel lost; stay for NetworkManager's retry */
-    gboolean      spawn_pending;    /* Connect came while the last child was exiting */
+    gboolean      awaiting_retry;
+    gboolean      spawn_pending;
 
-    /* Kept from Connect so a failed attempt can be retried without asking
-     * NetworkManager for secrets again. Wiped once the tunnel is up. */
     char        **argv;
     char         *password;
-    gboolean      tunnel_up;        /* this openfortivpn reported the tunnel up */
-    guint         retry_id;         /* pending restart of openfortivpn */
-    guint         retry_delay;      /* seconds before the next restart */
-    guint         retry_attempts;   /* restarts so far */
-    char         *gateway;          /* configured FQDN, e.g. "vpn.example.com" */
-    char         *tundev;           /* from "Interface pppN is UP", e.g. "ppp1" */
+    gboolean      tunnel_up;
+    guint         retry_id;
+    guint         retry_delay;
+    guint         retry_attempts;
+    char         *gateway;
+    char         *tundev;
 
-    /* Parsed from openfortivpn's "Got addresses: [..], ns [..]" line. Used to
-     * build the IP4Config we hand to NetworkManager when the tunnel is up. */
-    char         *local_addr;       /* dotted-quad, e.g. "192.0.2.15" */
-    char        **dns_list;         /* NULL-terminated dotted-quad strings   */
+    char         *local_addr;
+    char        **dns_list;
 };
 
 G_DEFINE_TYPE(NMOpenfortivpnPlugin, nm_openfortivpn_plugin, NM_TYPE_VPN_SERVICE_PLUGIN)
 
 enum { SIGNAL_CHILD_EXITED, N_SIGNALS };
 static guint signals[N_SIGNALS];
-
-/* --- helpers ------------------------------------------------------------- */
 
 static void
 openfortivpn_fail(NMOpenfortivpnPlugin *self, NMVpnPluginFailure reason, const char *fmt, ...)
@@ -120,16 +79,11 @@ openfortivpn_fail(NMOpenfortivpnPlugin *self, NMVpnPluginFailure reason, const c
     va_end(ap);
 
     g_warning("%s", msg);
-    /* openfortivpn_disconnect() reports the reason. Reporting it here, as
-     * nm_vpn_service_plugin_failure() does, would let the base class follow it
-     * with CONNECT_FAILED while STARTING, and NetworkManager keeps the last. */
     self->failing = TRUE;
     self->failure = reason;
     nm_vpn_service_plugin_disconnect(NM_VPN_SERVICE_PLUGIN(self), NULL);
 }
 
-/* openfortivpn's messages for a login the gateway refused, or one that needs
- * a second factor nobody is there to enter. Retrying won't get past either. */
 static gboolean
 is_login_rejection(const char *line)
 {
@@ -139,8 +93,6 @@ is_login_rejection(const char *line)
            strstr(line, "No token specified");
 }
 
-/* Build the argv passed to openfortivpn. Password is delivered separately
- * over the child's stdin so it doesn't leak into /proc/<pid>/cmdline. */
 static char **
 build_openfortivpn_argv(NMSettingVpn *s_vpn, GError **error)
 {
@@ -175,7 +127,6 @@ build_openfortivpn_argv(NMSettingVpn *s_vpn, GError **error)
     g_ptr_array_add(argv, g_strdup("--username"));
     g_ptr_array_add(argv, g_strdup(user));
 
-    /* Read password from stdin so it isn't in argv. */
     g_ptr_array_add(argv, g_strdup("--pppd-log=/dev/null"));
     g_ptr_array_add(argv, g_strdup("--persistent=0"));
 
@@ -192,11 +143,6 @@ build_openfortivpn_argv(NMSettingVpn *s_vpn, GError **error)
     return (char **) g_ptr_array_steal(argv, NULL);
 }
 
-/* Parse:
- *   "...Got addresses: [192.0.2.15], ns [192.0.2.53, 192.0.2.54]..."
- * From openfortivpn's output we only need the local PPP address and the DNS
- * servers; openfortivpn adds the routes itself through /etc/ppp/ip-up.d.
- * A future pppd plugin will replace this parsing. */
 static void
 parse_got_addresses(NMOpenfortivpnPlugin *self, const char *line)
 {
@@ -220,8 +166,6 @@ parse_got_addresses(NMOpenfortivpnPlugin *self, const char *line)
     self->dns_list = g_strsplit(ns, ", ", 0);
 }
 
-/* Parse "...Interface ppp1 is UP." -- openfortivpn picks the next free pppN,
- * so a second tunnel (or a leftover one) isn't on ppp0. */
 static void
 parse_interface_up(NMOpenfortivpnPlugin *self, const char *line)
 {
@@ -235,7 +179,6 @@ parse_interface_up(NMOpenfortivpnPlugin *self, const char *line)
     self->tundev = g_strndup(p, end - p);
 }
 
-/* The gateway's IPv4 in network byte order, or 0 if it doesn't resolve. */
 static guint32
 resolve_gateway(NMOpenfortivpnPlugin *self)
 {
@@ -254,11 +197,6 @@ resolve_gateway(NMOpenfortivpnPlugin *self)
     return addr;
 }
 
-/* Build and emit the config NetworkManager expects when the tunnel comes
- * up. All IPv4 addresses must be packed as uint32 in network byte order —
- * passing them as strings (as an early version did) made NM silently
- * drop them and then time out with "no VPN gateway address received".
- * The interface and gateway go in a generic Config ahead of the IP4Config. */
 static void
 publish_config(NMOpenfortivpnPlugin *self)
 {
@@ -276,9 +214,6 @@ publish_config(NMOpenfortivpnPlugin *self)
     g_variant_builder_add(&b, "{sv}",
                           NM_VPN_PLUGIN_CONFIG_HAS_IP4, g_variant_new_boolean(TRUE));
 
-    /* Resolve the VPN endpoint FQDN to an IPv4 — NM uses this to install a
-     * host route to the gateway through the original (non-VPN) interface so
-     * the encrypted traffic doesn't loop back into the tunnel. */
     gateway_addr = resolve_gateway(self);
     if (gateway_addr)
         g_variant_builder_add(&b, "{sv}",
@@ -294,9 +229,6 @@ publish_config(NMOpenfortivpnPlugin *self)
         g_variant_builder_add(&b, "{sv}",
                               NM_VPN_PLUGIN_IP4_CONFIG_ADDRESS,
                               g_variant_new_uint32(in.s_addr));
-        /* PPP is point-to-point; without route info from pppd, advertise a
-         * /32 host route and let openfortivpn's ip-up scripts install the
-         * subnet routes the gateway pushed. */
         g_variant_builder_add(&b, "{sv}",
                               NM_VPN_PLUGIN_IP4_CONFIG_PREFIX,
                               g_variant_new_uint32(32));
@@ -318,8 +250,6 @@ publish_config(NMOpenfortivpnPlugin *self)
                               g_variant_builder_end(&dns_b));
     }
 
-    /* Don't snatch the default route — FortiGate typically pushes split-tunnel
-     * routes for specific subnets, and openfortivpn installs them itself. */
     g_variant_builder_add(&b, "{sv}",
                           NM_VPN_PLUGIN_IP4_CONFIG_NEVER_DEFAULT,
                           g_variant_new_boolean(TRUE));
@@ -328,22 +258,16 @@ publish_config(NMOpenfortivpnPlugin *self)
                                         g_variant_builder_end(&b));
 }
 
-/* --- tunnel state -------------------------------------------------------- */
-
 static void forget_session(NMOpenfortivpnPlugin *self);
 
 static void
 on_tunnel_up(NMOpenfortivpnPlugin *self)
 {
     self->tunnel_up = TRUE;
-    /* No more retries in this activation, so the password isn't needed. */
     forget_session(self);
     publish_config(self);
 }
 
-/* The tunnel went down without anyone asking. End the activation (see
- * RETRY_ATTEMPTS_MAX for why it isn't restarted here); with vpn.persistent,
- * NetworkManager activates the VPN again. */
 static void
 on_tunnel_lost(NMOpenfortivpnPlugin *self)
 {
@@ -355,8 +279,6 @@ on_tunnel_lost(NMOpenfortivpnPlugin *self)
     openfortivpn_fail(self, NM_VPN_PLUGIN_FAILURE_CONNECT_FAILED,
                       "openfortivpn: tunnel lost");
 }
-
-/* --- child stdout reader ------------------------------------------------- */
 
 static void child_read_line_async(NMOpenfortivpnPlugin *self, GDataInputStream *stream);
 
@@ -380,27 +302,17 @@ on_child_line(GObject *src, GAsyncResult *res, gpointer user_data)
         return;
     }
     if (!line) {
-        /* EOF — child has closed its streams. State will follow via the
-         * waitcheck callback. */
         return;
     }
 
-    /* Copy every line from openfortivpn to the journal, so its progress and
-     * errors show up in the NetworkManager log. */
     fprintf(stderr, "openfortivpn: %s\n", line);
     fflush(stderr);
 
-    /* Keep draining while stopping so openfortivpn's teardown never blocks on
-     * a full pipe, but its errors no longer mean the connection failed. The
-     * same goes for whatever an earlier openfortivpn left in its pipe. */
     if (self->stopping || stream != self->child_stdout) {
         child_read_line_async(self, stream);
         return;
     }
 
-    /* Capture the address line before the tunnel-up line so the IP4Config
-     * we build has something to fill in. openfortivpn prints "Got addresses"
-     * a few milliseconds before "Tunnel is up and running". */
     if (strstr(line, "Got addresses: [")) {
         parse_got_addresses(self, line);
     } else if (strstr(line, "Interface ") && strstr(line, " is UP")) {
@@ -408,11 +320,8 @@ on_child_line(GObject *src, GAsyncResult *res, gpointer user_data)
     } else if (strstr(line, "Tunnel is up and running")) {
         on_tunnel_up(self);
     } else if (strstr(line, "Terminated pppd")) {
-        /* pppd is gone and its interface with it; openfortivpn logs out and
-         * exits next. */
         on_tunnel_lost(self);
     } else if (!self->tunnel_up && is_login_rejection(line)) {
-        /* Once the tunnel is up, the same message is just how it ended. */
         openfortivpn_fail(self, NM_VPN_PLUGIN_FAILURE_LOGIN_FAILED,
                           "openfortivpn: gateway rejected the login: %s", line);
     }
@@ -429,8 +338,6 @@ child_read_line_async(NMOpenfortivpnPlugin *self, GDataInputStream *stream)
                                         on_child_line,
                                         self);
 }
-
-/* --- child lifecycle ----------------------------------------------------- */
 
 static gboolean spawn_openfortivpn(NMOpenfortivpnPlugin *self, char **argv, GError **error);
 static void schedule_retry(NMOpenfortivpnPlugin *self);
@@ -453,13 +360,9 @@ on_child_exited(GObject *src, GAsyncResult *res, gpointer user_data)
             openfortivpn_fail(self, NM_VPN_PLUGIN_FAILURE_CONNECT_FAILED,
                               "openfortivpn: could not start: %s", spawn_error->message);
     } else if (self->stopping) {
-        /* Asked to exit, or it's already been reported. */
     } else if (self->tunnel_up) {
-        /* Gone without the "Terminated pppd" line. */
         on_tunnel_lost(self);
     } else if (!ok) {
-        /* The tunnel didn't come up: the gateway may just be out of reach
-         * for now, as right after NetworkManager's retry of a lost tunnel. */
         g_message("openfortivpn exited: %s", error->message);
         schedule_retry(self);
     } else {
@@ -524,9 +427,6 @@ forget_session(NMOpenfortivpnPlugin *self)
     g_clear_pointer(&self->argv, g_strfreev);
 }
 
-/* End the session: no more retries, and ask openfortivpn to log out and
- * exit. on_child_exited() reports when it has; if it's still there after
- * CHILD_KILL_TIMEOUT_SEC it is killed. */
 static void
 stop_child(NMOpenfortivpnPlugin *self)
 {
@@ -540,7 +440,6 @@ stop_child(NMOpenfortivpnPlugin *self)
     if (!self->child)
         return;
 
-    /* SIGINT lets openfortivpn unwind cleanly (logout, route removal). */
     g_subprocess_send_signal(self->child, SIGINT);
     g_clear_handle_id(&self->kill_timeout_id, g_source_remove);
     self->kill_timeout_id = g_timeout_add_seconds(CHILD_KILL_TIMEOUT_SEC,
@@ -559,7 +458,6 @@ nm_openfortivpn_plugin_has_child(NMOpenfortivpnPlugin *self)
     return self->child != NULL;
 }
 
-/* Start openfortivpn for the current session; on retries too. */
 static gboolean
 spawn_openfortivpn(NMOpenfortivpnPlugin *self, char **argv, GError **error)
 {
@@ -568,13 +466,11 @@ spawn_openfortivpn(NMOpenfortivpnPlugin *self, char **argv, GError **error)
                                   G_SUBPROCESS_FLAGS_STDOUT_PIPE |
                                   G_SUBPROCESS_FLAGS_STDERR_MERGE);
 
-    /* Whatever the last openfortivpn reported is gone with its tunnel. */
     self->tunnel_up = FALSE;
     g_clear_pointer(&self->tundev,     g_free);
     g_clear_pointer(&self->local_addr, g_free);
     g_clear_pointer(&self->dns_list,   g_strfreev);
 
-    /* Log the full command line (the password goes over stdin, not here). */
     fprintf(stderr, "nm-openfortivpn-service: spawning:");
     for (int i = 0; argv[i]; i++) fprintf(stderr, " %s", argv[i]);
     fputc('\n', stderr);
@@ -591,7 +487,6 @@ spawn_openfortivpn(NMOpenfortivpnPlugin *self, char **argv, GError **error)
             g_subprocess_get_identifier(self->child));
     fflush(stderr);
 
-    /* Feed the password on stdin, then close it. */
     GOutputStream *child_stdin = g_subprocess_get_stdin_pipe(self->child);
     if (child_stdin && self->password) {
         g_autofree char *pw_line = g_strdup_printf("%s\n", self->password);
@@ -606,15 +501,12 @@ spawn_openfortivpn(NMOpenfortivpnPlugin *self, char **argv, GError **error)
     self->child_stdout = g_data_input_stream_new(child_out);
     child_read_line_async(self, self->child_stdout);
 
-    /* Not cancellable: the exit is what tells us the tunnel is gone. */
     g_subprocess_wait_check_async(self->child,
                                   NULL,
                                   on_child_exited,
                                   g_object_ref(self));
     return TRUE;
 }
-
-/* --- NMVpnServicePlugin vfuncs ------------------------------------------ */
 
 static gboolean
 openfortivpn_connect(NMVpnServicePlugin *plugin, NMConnection *connection, GError **error)
@@ -656,9 +548,6 @@ openfortivpn_connect(NMVpnServicePlugin *plugin, NMConnection *connection, GErro
     self->retry_attempts = 0;
 
     if (self->child) {
-        /* NetworkManager retries a lost tunnel right away, while the last
-         * openfortivpn may still be logging out: start once it has exited,
-         * and ignore what's left of its output. */
         self->spawn_pending = TRUE;
         g_clear_object(&self->child_stdout);
         return TRUE;
@@ -669,8 +558,6 @@ openfortivpn_connect(NMVpnServicePlugin *plugin, NMConnection *connection, GErro
         return FALSE;
     }
 
-    /* Returning TRUE puts the plugin into STARTING; the base class moves it
-     * to STARTED when we publish an IP4Config. */
     return TRUE;
 }
 
@@ -694,9 +581,6 @@ openfortivpn_disconnect(NMVpnServicePlugin *plugin, G_GNUC_UNUSED GError **error
 {
     NMOpenfortivpnPlugin *self = NM_OPENFORTIVPN_PLUGIN(plugin);
 
-    /* Runs after the base class has reported any failure of its own, so this
-     * reason is the one NetworkManager shows. The base class's disconnect
-     * does nothing while STOPPING. */
     if (self->failing) {
         self->failing = FALSE;
         nm_vpn_service_plugin_failure(plugin, self->failure);
@@ -704,8 +588,6 @@ openfortivpn_disconnect(NMVpnServicePlugin *plugin, G_GNUC_UNUSED GError **error
     stop_child(self);
     return TRUE;
 }
-
-/* --- object plumbing ----------------------------------------------------- */
 
 static void
 nm_openfortivpn_plugin_init(G_GNUC_UNUSED NMOpenfortivpnPlugin *self) { }
@@ -718,7 +600,6 @@ nm_openfortivpn_plugin_dispose(GObject *obj)
     if (self->cancellable)
         g_cancellable_cancel(self->cancellable);
 
-    /* Only as a fallback: main() waits for the child, so it should be gone. */
     if (self->child)
         g_subprocess_force_exit(self->child);
 
@@ -744,7 +625,6 @@ nm_openfortivpn_plugin_class_init(NMOpenfortivpnPluginClass *klass)
 
     gobject_class->dispose = nm_openfortivpn_plugin_dispose;
 
-    /* Emitted once openfortivpn has exited, however it ended. */
     signals[SIGNAL_CHILD_EXITED] =
         g_signal_new("child-exited",
                      G_TYPE_FROM_CLASS(klass),
@@ -765,8 +645,6 @@ nm_openfortivpn_plugin_new(const char *bus_name, GError **error)
                           NULL);
 }
 
-/* --- entry point --------------------------------------------------------- */
-
 static gboolean opt_persist = FALSE;
 static gboolean opt_debug   = FALSE;
 static char    *opt_bus_name = NULL;
@@ -774,8 +652,8 @@ static char    *opt_bus_name = NULL;
 typedef struct {
     GMainLoop             *loop;
     NMOpenfortivpnPlugin  *plugin;
-    gboolean               stopped;   /* plugin reached STOPPED or was told to quit */
-    gboolean               shared_name; /* the default bus name, not one per activation */
+    gboolean               stopped;
+    gboolean               shared_name;
 } RuntimeCtx;
 
 static GOptionEntry option_entries[] = {
@@ -788,8 +666,6 @@ static GOptionEntry option_entries[] = {
     { NULL }
 };
 
-/* Exit only once openfortivpn is gone too, so it's never left running
- * without the service that would stop it. */
 static void
 maybe_quit(RuntimeCtx *ctx)
 {
@@ -828,11 +704,6 @@ on_state_changed(G_GNUC_UNUSED NMVpnServicePlugin *plugin,
 {
     RuntimeCtx *ctx = user_data;
 
-    /* After a lost tunnel NetworkManager retries at once. With a bus name per
-     * activation (--bus-name, as NetworkManager 1.54 passes) the retry gets a
-     * new service. Under the default name it may already be talking to this
-     * process, and it fails that activation if the service goes away, so
-     * stay until the base class's idle "quit" instead. */
     if (state == NM_VPN_SERVICE_STATE_STOPPED &&
         !(ctx->shared_name && nm_openfortivpn_plugin_awaits_retry(ctx->plugin))) {
         ctx->stopped = TRUE;
@@ -855,7 +726,6 @@ on_child_exited_quit(G_GNUC_UNUSED NMOpenfortivpnPlugin *plugin, gpointer user_d
 int
 main(int argc, char *argv[])
 {
-    /* Mark the start in the log. */
     fprintf(stderr, "nm-openfortivpn-service: started, pid=%d\n", getpid());
     fflush(stderr);
 
@@ -878,8 +748,6 @@ main(int argc, char *argv[])
         ? g_strdup(opt_bus_name)
         : g_strdup(NM_DBUS_SERVICE_OPENFORTIVPN);
 
-    /* Declared before the plugin so it's freed after it: the plugin's
-     * handlers use the loop until they're disconnected below. */
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
 
     g_autoptr(NMOpenfortivpnPlugin) plugin = nm_openfortivpn_plugin_new(bus_name, &error);
@@ -894,7 +762,6 @@ main(int argc, char *argv[])
         .shared_name = !opt_bus_name,
     };
 #ifdef OPENFORTIVPN_TEST_PATH
-    /* The lifecycle test can't claim the default name; it stands in for it. */
     if (g_getenv("NM_OPENFORTIVPN_TEST_SHARED_NAME"))
         runtime.shared_name = TRUE;
 #endif
@@ -919,8 +786,6 @@ main(int argc, char *argv[])
     g_main_loop_run(loop);
     g_bus_unwatch_name(nm_watch_id);
 
-    /* The handlers point at the stack-allocated runtime; drop them before the
-     * plugin's dispose emits state-changed on its way out. */
     g_signal_handlers_disconnect_by_data(plugin, &runtime);
     return EXIT_SUCCESS;
 }

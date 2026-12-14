@@ -15,4 +15,4 @@ NMVpnEditor *nm_openfortivpn_editor_new(NMConnection *connection, GError **error
 
 G_END_DECLS
 
-#endif /* NM_OPENFORTIVPN_EDITOR_H */
+#endif

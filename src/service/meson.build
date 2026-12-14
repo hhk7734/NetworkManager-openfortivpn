@@ -8,7 +8,6 @@ executable(
   install_dir:         libexecdir,
 )
 
-# Same service, spawning a fake openfortivpn, for the lifecycle test.
 test_service = executable(
   'nm-openfortivpn-service-test',
   ['nm-openfortivpn-service.c'],

@@ -1,14 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later
- *
- * nm-openfortivpn-auth-dialog -- prompts for the FortiVPN password when NM
- * (via nm-applet, GNOME's Network panel, or `nmcli --ask`) needs secrets.
- *
- * Protocol (matches nm-openvpn / nm-openconnect):
- *   argv:    -u UUID -n NAME -s SERVICE [-r reprompt] [-i allow_interaction]
- *   stdin:   keyfile-formatted VPN data + existing secrets, terminated by EOF
- *   stdout:  KEY\nVALUE\n for each secret to return, then a blank line
- *   stdin:   then "QUIT\n" from NM signals the dialog can exit
- */
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 
 #include "config.h"
 
@@ -33,8 +23,6 @@
 #define KEYRING_SETTING_TAG "setting-name"
 #define KEYRING_KEY_TAG "setting-key"
 
-/* --- CLI options --------------------------------------------------------- */
-
 static char    *opt_uuid       = NULL;
 static char    *opt_name       = NULL;
 static char    *opt_service    = NULL;
@@ -51,7 +39,6 @@ static GOptionEntry option_entries[] = {
     { "reprompt", 'r', 0, G_OPTION_ARG_NONE,  &opt_reprompt, "Force re-prompt",   NULL },
     { "allow-interaction", 'i', 0, G_OPTION_ARG_NONE, &opt_allow_interaction,
       "GUI interaction is permitted", NULL },
-    /* Internal: the delayed helper that records the "Save password" choice. */
     { "update-password-choice", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING,
       &opt_update_password_choice, NULL, NULL },
     { "save-password", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE,
@@ -60,12 +47,6 @@ static GOptionEntry option_entries[] = {
       "External UI mode (unsupported in v1)", NULL },
     { NULL }
 };
-
-/* --- user keyring lookup ------------------------------------------------ *
- *
- * Read-only. The secret agent (gnome-shell, nm-applet) owns the keyring: it
- * saves agent-owned secrets this dialog returns, and its save deletes every
- * item for the connection before writing what it was given. */
 
 static const SecretSchema openfortivpn_secret_schema = {
     .name = "org.freedesktop.NetworkManager.Connection",
@@ -105,15 +86,6 @@ lookup_saved_password(const char *uuid)
 
     return password;
 }
-
-/* --- "Save password" choice --------------------------------------------- *
- *
- * The choice is stored as the connection's password flag, which only a
- * connection update can change. That runs in a detached helper after this
- * dialog has exited, because the agent saves the returned secrets right after
- * the dialog exits, using the flag from before the prompt: its delete-first
- * save must come before ours. The helper gets the password on a pipe, since
- * argv is visible to other users. */
 
 #define PASSWORD_CHOICE_DELAY_SEC 2
 
@@ -217,8 +189,6 @@ spawn_password_choice_helper(const char *uuid, gboolean save, const char *passwo
     }
 }
 
-/* --- external UI mode ---------------------------------------------------- */
-
 static void
 emit_external_ui_request(const char *connection_name,
                          const char *user,
@@ -251,8 +221,6 @@ emit_external_ui_request(const char *connection_name,
     fwrite(data, 1, length, stdout);
     fflush(stdout);
 }
-
-/* --- password prompt ----------------------------------------------------- */
 
 typedef struct {
     GMainLoop *loop;
@@ -380,14 +348,11 @@ prompt_for_password(const char *connection_name,
     return ctx.accepted ? ctx.password : NULL;
 }
 
-/* --- secret return on stdout -------------------------------------------- */
-
 static void
 emit_secret(const char *key, const char *value)
 {
     if (!value)
         return;
-    /* keyfile-ish protocol: name then value, both terminated with \n */
     fputs(key,   stdout); fputc('\n', stdout);
     fputs(value, stdout); fputc('\n', stdout);
 }
@@ -401,8 +366,6 @@ wait_for_quit(void)
             break;
     }
 }
-
-/* --- main --------------------------------------------------------------- */
 
 int
 main(int argc, char *argv[])
@@ -420,7 +383,7 @@ main(int argc, char *argv[])
         return run_password_choice_helper(opt_update_password_choice, opt_save_password);
 
     g_autoptr(GHashTable) data = NULL, secrets = NULL;
-    if (!nm_vpn_service_plugin_read_vpn_details(0 /* stdin */, &data, &secrets)) {
+    if (!nm_vpn_service_plugin_read_vpn_details(0, &data, &secrets)) {
         g_printerr("nm-openfortivpn-auth-dialog: failed to read VPN details from stdin\n");
         return EXIT_FAILURE;
     }
@@ -461,12 +424,11 @@ main(int argc, char *argv[])
                                        !(password_flags & NM_SETTING_SECRET_FLAG_NOT_SAVED),
                                        &save_password);
         if (!password)
-            return EXIT_FAILURE;   /* user cancelled */
+            return EXIT_FAILURE;
         prompted = TRUE;
     }
 
     if (!password) {
-        /* No password and no permission to prompt -- nothing we can do. */
         g_printerr("nm-openfortivpn-auth-dialog: password missing and interaction not allowed\n");
         return EXIT_FAILURE;
     }

@@ -1,7 +1,4 @@
 #!/bin/bash
-# Drives a test build of nm-openfortivpn-service (spawning test-fake-openfortivpn)
-# over the system bus. Owning the service's bus name needs root, so this runs
-# only when NM_OPENFORTIVPN_ROOT_TESTS=1 and passwordless sudo is available.
 set -u
 
 service=$1
@@ -34,9 +31,6 @@ tunnels_up() { grep -c 'Tunnel is up' "$tmpdir/service.log"; }
 starts_reach() { [ "$(starts)" -ge "$1" ]; }
 tunnels_reach() { [ "$(tunnels_up)" -ge "$1" ]; }
 
-# What the service told NetworkManager, one per line: "StateChanged N",
-# "Failure N", "Config" or "Ip4Config". States: 3 starting, 4 started,
-# 6 stopped. Failures: 0 login failed, 1 connect failed.
 events() {
   sed -n -e 's/.*VPN\.Plugin\.\(StateChanged\|Failure\) (uint32 \([0-9]*\),)$/\1 \2/p' \
          -e 's/.*VPN\.Plugin\.\(Config\|Ip4Config\) .*/\1/p' "$tmpdir/monitor.log"
@@ -45,12 +39,10 @@ states() { events | grep '^StateChanged' | cut -d' ' -f2 | paste -sd' '; }
 last_failure() { events | grep '^Failure' | tail -n1; }
 reported_stopped() { events | grep -q '^StateChanged 6$'; }
 
-# start_gaps -- seconds between consecutive openfortivpn starts
 start_gaps() {
   awk '$1 == "time" { if (prev) printf "%.1f\n", $3 - prev; prev = $3 }' "$tmpdir/fake.log"
 }
 
-# wait_until SECONDS COMMAND... -- succeed once COMMAND does
 wait_until() {
   local deadline=$(( $(date +%s%N) + $1 * 1000000000 )); shift
   while [ "$(date +%s%N)" -lt "$deadline" ]; do
@@ -60,16 +52,13 @@ wait_until() {
   return 1
 }
 
-# set_mode MODE -- how the next openfortivpn run goes (see test-fake-openfortivpn)
 set_mode() { echo "$1" > "$tmpdir/mode"; }
 
-# drop_tunnel -- the gateway ends the session of the running openfortivpn
 drop_tunnel() { sudo -n kill -USR1 "$(last_fake)"; }
 
 fail() { echo "FAIL: $1"; failures=$((failures + 1)); }
 pass() { echo "ok: $1"; }
 
-# wait_gone SECONDS PID... -- succeed once every PID has exited
 wait_gone() {
   local deadline=$(( $(date +%s%N) + $1 * 1000000000 )); shift
   while [ "$(date +%s%N)" -lt "$deadline" ]; do
@@ -94,14 +83,10 @@ connect() {
             'secrets': <{'password': 'secret'}>}}"
 }
 
-# start_connected [ENV=VALUE...] -- start the service and connect it, to
-# $gateway (default 192.0.2.1). With $hosts set, the service sees that file
-# as /etc/hosts.
 start_connected() {
   local wrap=()
   [ -n "${hosts:-}" ] &&
     wrap=(unshare --mount sh -c 'mount --bind "$0" /etc/hosts && exec "$@"' "$hosts")
-  # Remember every earlier service and fake so cleanup can kill them all.
   echo $(fake_pids) $svc_pid >> "$tmpdir/all-pids"
   : > "$tmpdir/fake.log"
   : > "$tmpdir/monitor.log"
@@ -129,7 +114,6 @@ start_connected() {
 
 stop_monitor() { kill "$monitor_pid" 2>/dev/null; wait "$monitor_pid" 2>/dev/null; monitor_pid=; }
 
-# 1. The published config names the interface openfortivpn brought up.
 start_connected FAKE_TUNDEV=ppp7
 sleep 0.5
 stop_monitor
@@ -139,7 +123,6 @@ else
   fail "Ip4Config does not report tundev ppp7: $(grep -o "'tundev': <'[^']*'>" "$tmpdir/monitor.log")"
 fi
 
-# 2. Disconnect stops openfortivpn, and the service outlives it.
 plugin_call Disconnect
 if wait_gone 3 "$fake" && grep -q 'got INT' "$tmpdir/fake.log"; then
   pass "disconnect stops openfortivpn with SIGINT"
@@ -149,7 +132,6 @@ fi
 wait_gone 3 "$svc_pid" && pass "service exits after disconnect" \
                        || fail "service still running after disconnect"
 
-# 3. A child that ignores SIGINT is killed instead of orphaned.
 start_connected FAKE_STUBBORN=1
 stop_monitor
 plugin_call Disconnect
@@ -163,7 +145,6 @@ wait_gone $((kill_timeout + 3)) "$fake" && pass "stuck openfortivpn is killed" \
 wait_gone 3 "$svc_pid" && pass "service exits after killing openfortivpn" \
                        || fail "service still running after killing openfortivpn"
 
-# 4. SIGTERM (NetworkManager stopping the service) doesn't hang the service.
 start_connected
 stop_monitor
 sudo -n kill -TERM "$svc_pid"
@@ -172,10 +153,6 @@ wait_gone 3 "$fake" && pass "SIGTERM stops openfortivpn" \
 wait_gone 3 "$svc_pid" && pass "service exits after SIGTERM" \
                        || fail "service hung after SIGTERM"
 
-# 5. The gateway ends the session: the service fails the activation instead
-#    of restarting openfortivpn, so NetworkManager takes the VPN down. Under
-#    a bus name per activation, as NetworkManager 1.54 passes, NetworkManager
-#    retries (with vpn.persistent) through a new service, so this one exits.
 start_connected FAKE_LOGOUT_SEC=1
 drop_tunnel
 if wait_gone 5 "$svc_pid"; then
@@ -185,8 +162,6 @@ else
 fi
 stop_monitor
 
-# 5b. Under the default bus name the retry comes to the same service, at
-#     once, while openfortivpn may still be logging out: it stays for it.
 start_connected NM_OPENFORTIVPN_TEST_SHARED_NAME=1 FAKE_TUNDEV=ppp7 FAKE_LOGOUT_SEC=1
 drop_tunnel
 wait_until 3 reported_stopped
@@ -215,9 +190,6 @@ wait_gone 3 "$svc_pid" && pass "service exits after disconnecting the retry" \
                        || fail "service still running after disconnecting the retry"
 stop_monitor
 
-# 6. Attempts that can't reach the gateway are retried, further apart each
-#    time (1, 2, 4 s in the test build), with the same password, until the
-#    tunnel comes up.
 initial_mode=unreachable start_connected
 if wait_until 12 starts_reach 4; then
   gaps=$(start_gaps | tail -n2 | paste -sd' ')
@@ -247,7 +219,6 @@ plugin_call Disconnect
 wait_gone 3 "$svc_pid" || fail "service still running after disconnect"
 stop_monitor
 
-# 7. Disconnecting while waiting to retry ends the session for good.
 initial_mode=unreachable start_connected
 wait_until 5 starts_reach 2
 plugin_call Disconnect
@@ -259,7 +230,6 @@ sleep 3
                        || fail "openfortivpn started after disconnect"
 stop_monitor
 
-# 8. A rejected login on a retry stops retrying and reports why.
 initial_mode=unreachable start_connected
 set_mode reject
 if wait_gone 5 "$svc_pid"; then
@@ -279,7 +249,6 @@ stop_monitor
                                     || fail "rejected login reported as $(last_failure)"
 [ "$(events | tail -n1)" = "StateChanged 6" ] || fail "last signal is $(events | tail -n1), not stopped"
 
-# 9. A rejected login on the first connect fails it without retrying.
 initial_mode=reject start_connected
 wait_gone 5 "$svc_pid" && pass "rejected first login stops the service" \
                        || fail "service still running after a rejected first login"
@@ -288,14 +257,11 @@ stop_monitor
 [ "$(last_failure)" = "Failure 0" ] && pass "rejected first login is reported as login failed" \
                                     || fail "rejected first login reported as $(last_failure)"
 
-# 10. The published config carries the address the gateway's name resolves
-#     to, which NetworkManager routes over the network the VPN runs on.
 name=vpn.nm-openfortivpn.test
 echo "192.0.2.1 $name" > "$tmpdir/hosts"
 hosts=$tmpdir/hosts gateway=$name start_connected
 sleep 0.3
 stop_monitor
-# 192.0.2.1 as a uint32 in network byte order, read on a little-endian host.
 if grep 'VPN\.Plugin\.Config ' "$tmpdir/monitor.log" | grep -q "'gateway': <uint32 16908480>"; then
   pass "config carries the gateway's address"
 else
@@ -305,8 +271,6 @@ plugin_call Disconnect
 wait_gone 3 "$svc_pid" || fail "service still running after disconnect"
 hosts=
 
-# 11. A gateway that stays out of reach is given up on after
-#     RETRY_ATTEMPTS_MAX (5 in the test build) retries.
 initial_mode=unreachable start_connected
 if wait_gone 45 "$svc_pid"; then
   pass "service gives up on a gateway that stays out of reach"

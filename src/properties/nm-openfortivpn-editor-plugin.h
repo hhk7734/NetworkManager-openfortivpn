@@ -13,4 +13,4 @@ G_DECLARE_FINAL_TYPE(NMOpenfortivpnEditorPlugin, nm_openfortivpn_editor_plugin,
 
 G_END_DECLS
 
-#endif /* NM_OPENFORTIVPN_EDITOR_PLUGIN_H */
+#endif
